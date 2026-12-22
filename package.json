@@ -1,0 +1,13 @@
+{
+  "name": "vps-control-panel",
+  "version": "1.0.0",
+  "description": "Local SSH-backed VPS monitoring and control panel listening on 127.0.0.1:12138",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "ssh2": "^1.16.0"
+  }
+}

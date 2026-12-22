@@ -1,0 +1,554 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VPS 控制台 · 192.255.232.253</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <!-- Dynamic Ambient Graphite Background -->
+  <div class="ambient-bg" aria-hidden="true">
+    <div class="ambient-orb orb-1"></div>
+    <div class="ambient-orb orb-2"></div>
+    <div class="ambient-orb orb-3"></div>
+    <div class="ambient-grid"></div>
+    <div class="ambient-noise"></div>
+  </div>
+
+  <!-- Node Selector Landing View (Default First Page) -->
+  <main id="nodes-view" class="nodes-shell">
+    <section class="nodes-container" aria-label="选择 VPS 节点">
+      <header class="nodes-header">
+        <div class="nodes-head-left">
+          <span class="login-kicker">LOCAL VPS CONSOLE · 12138</span>
+          <h1 class="nodes-title">VPS 节点选择</h1>
+        </div>
+        <div class="nodes-head-right">
+          <span class="nodes-live-pill" id="nodes-live-pill">
+            <span class="live-pulse-dot" aria-hidden="true"></span>
+            <span id="nodes-checked-at">每 4 秒自动刷新延迟</span>
+          </span>
+        </div>
+      </header>
+
+      <div class="nodes-grid" id="nodes-grid" role="list">
+        <div class="fs-empty">正在加载节点列表...</div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Login Gate View -->
+  <main id="login-view" class="login-shell hidden">
+    <section class="login-card" aria-label="SSH 密码验证">
+      <div class="login-top-bar">
+        <button type="button" id="back-to-nodes-btn" class="btn btn-secondary btn-xs">← 返回节点列表</button>
+        <span class="pill pill-info" id="login-node-badge">美国节点 · US</span>
+      </div>
+      <div class="login-head">
+        <span class="login-kicker">LOCAL VPS CONSOLE · 12138</span>
+        <h1 class="login-ip" id="login-ip-display">192.255.232.253</h1>
+        <p class="login-sub" id="login-target-meta">root · SSH 端口 22 · 密码仅保存在本机内存</p>
+      </div>
+
+      <form id="login-form" class="login-form" autocomplete="off">
+        <div class="field">
+          <label for="ssh-password">SSH 密码</label>
+          <div class="password-wrap">
+            <input
+              id="ssh-password"
+              name="password"
+              type="password"
+              placeholder="输入 root 密码后进入控制台"
+              required
+              autofocus
+            />
+            <button type="button" id="toggle-pwd-btn" class="icon-btn" title="显示或隐藏密码" aria-label="显示或隐藏密码">
+              显示
+            </button>
+          </div>
+        </div>
+
+        <details class="advanced-toggle">
+          <summary>修改连接参数</summary>
+          <div class="advanced-grid">
+            <div class="field">
+              <label for="ssh-host">公网 IP</label>
+              <input id="ssh-host" name="host" type="text" value="192.255.232.253" />
+            </div>
+            <div class="field">
+              <label for="ssh-user">用户名</label>
+              <input id="ssh-user" name="username" type="text" value="root" />
+            </div>
+            <div class="field">
+              <label for="ssh-port">端口</label>
+              <input id="ssh-port" name="port" type="number" min="1" max="65535" value="22" />
+            </div>
+          </div>
+        </details>
+
+        <div id="login-error" class="inline-alert hidden" role="alert"></div>
+
+        <button type="submit" id="login-submit-btn" class="btn btn-primary btn-block btn-exec-anim">
+          验证并进入面板
+        </button>
+      </form>
+    </section>
+  </main>
+
+  <!-- Main Dashboard View -->
+  <div id="dashboard-view" class="dashboard-shell hidden">
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="topbar-left">
+          <span class="status-dot online" id="conn-dot" title="SSH 已连接"></span>
+          <span class="topbar-node-pill" id="topbar-node-name">美国节点</span>
+          <span class="ip-badge" id="topbar-ip">192.255.232.253</span>
+          <span class="topbar-latency-badge" id="topbar-latency" title="SSH 往返延迟">延迟 -- ms</span>
+          <span class="topbar-meta topbar-sysinfo" id="topbar-sysinfo">运行 -- · --</span>
+        </div>
+
+        <div class="topbar-right">
+          <span class="updated-badge" id="last-updated" title="最近一次数据采集时间">未刷新</span>
+          <button type="button" id="refresh-btn" class="btn btn-refresh-hero">
+            <svg class="refresh-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="23 4 23 10 17 10"></polyline>
+              <polyline points="1 20 1 14 7 14"></polyline>
+              <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
+            </svg>
+            <span class="btn-label">刷新数据</span>
+          </button>
+          <button type="button" id="switch-node-btn" class="btn btn-topbar-ghost">切换节点</button>
+          <button type="button" id="logout-btn" class="btn btn-topbar-ghost">退出登录</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="container">
+      <!-- Row 1: Asymmetric Telemetry Strip (Focus on Memory/Disk + Real-time Speed) -->
+      <section class="metrics-grid anim-stagger-1" aria-label="核心资源监控">
+        <!-- Secondary: CPU -->
+        <article class="card metric-card metric-card-cpu">
+          <div class="metric-header">
+            <span class="metric-label">CPU 使用率</span>
+            <span class="metric-aux" id="cpu-cores">-- 核</span>
+          </div>
+          <div class="metric-value" id="cpu-percent">--%</div>
+          <div class="progress-track">
+            <div class="progress-bar" id="cpu-bar" style="width: 0%"></div>
+          </div>
+        </article>
+
+        <!-- Focus Card A: Merged Memory & Root Disk -->
+        <article class="card metric-card metric-card-focus metric-card-merged">
+          <div class="merged-item">
+            <div class="merged-head">
+              <span class="metric-label focus-label">内存占用</span>
+              <span class="merged-pct" id="mem-percent">--%</span>
+              <span class="metric-aux" id="mem-swap">Swap --</span>
+            </div>
+            <div class="progress-track progress-track-focus">
+              <div class="progress-bar" id="mem-bar" style="width: 0%"></div>
+            </div>
+            <div class="metric-foot" id="mem-detail">-- MB / -- MB</div>
+          </div>
+          <div class="merged-divider"></div>
+          <div class="merged-item">
+            <div class="merged-head">
+              <span class="metric-label focus-label">根磁盘 (/)</span>
+              <span class="merged-pct" id="disk-percent">--%</span>
+              <span class="metric-aux" id="disk-avail">可用 -- GB</span>
+            </div>
+            <div class="progress-track progress-track-focus">
+              <div class="progress-bar" id="disk-bar" style="width: 0%"></div>
+            </div>
+            <div class="metric-foot" id="disk-detail">-- GB / -- GB</div>
+          </div>
+        </article>
+
+        <!-- Focus Card B: Real-time Download & Upload Speed -->
+        <article class="card metric-card metric-card-focus metric-card-net">
+          <div class="metric-header">
+            <span class="metric-label focus-label">实时网速与流量</span>
+            <span class="metric-aux" id="net-conns">连接 --</span>
+          </div>
+          <div class="net-speeds">
+            <div class="net-speed-col net-speed-down">
+              <span class="net-dir net-down">↓ 下载速率</span>
+              <strong id="net-rx-speed">--</strong>
+            </div>
+            <div class="net-speed-col net-speed-up">
+              <span class="net-dir net-up">↑ 上传速率</span>
+              <strong id="net-tx-speed">--</strong>
+            </div>
+          </div>
+          <div class="metric-foot net-totals">
+            <span>累计 ↓ <strong id="net-rx-total">--</strong></span>
+            <span>↑ <strong id="net-tx-total">--</strong></span>
+          </div>
+        </article>
+
+        <!-- Low-frequency Utility: Compact Upload Trigger -->
+        <button type="button" class="card metric-card upload-launch-card" id="open-upload-btn" title="选择本地文件并上传到 VPS 指定路径">
+          <div class="upload-launch-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="17 8 12 3 7 8"></polyline>
+              <line x1="12" y1="3" x2="12" y2="15"></line>
+            </svg>
+          </div>
+          <div class="upload-launch-text">
+            <span class="upload-launch-title">上传文件</span>
+          </div>
+        </button>
+      </section>
+
+      <!-- Row 2: Asymmetric Workspace (Primary Left: Quick Command Console | Secondary Right: Services with SSH Focus) -->
+      <section class="workspace-grid anim-stagger-2" aria-label="快捷控制台与服务状态">
+        <!-- Primary Hero Panel: Quick Command & Service Logs -->
+        <article class="card panel-card console-hero-card">
+          <div class="panel-header">
+            <div class="console-header-left">
+              <div class="segmented" role="tablist">
+                <button type="button" class="seg-btn active" id="tab-cmd" role="tab" aria-selected="true">快捷命令</button>
+                <button type="button" class="seg-btn" id="tab-logs" role="tab" aria-selected="false">服务日志</button>
+              </div>
+              <span class="console-badge">主操作区</span>
+            </div>
+            <div class="console-tools">
+              <button type="button" id="copy-output-btn" class="btn btn-secondary btn-sm">复制输出</button>
+              <button type="button" id="clear-output-btn" class="btn btn-secondary btn-sm">清空</button>
+            </div>
+          </div>
+
+          <!-- Command Panel Controls (Default & Hero Interaction) -->
+          <div id="cmd-controls" class="sub-controls">
+            <form id="cmd-form" class="cmd-input-row cmd-hero-row">
+              <div class="cmd-input-wrap">
+                <span class="cmd-prompt" aria-hidden="true">$</span>
+                <input
+                  id="cmd-input"
+                  type="text"
+                  placeholder="输入单条 Linux 命令（↑ / ↓ 翻阅历史），例如：uname -a"
+                  autocomplete="off"
+                />
+              </div>
+              <button type="submit" id="cmd-run-btn" class="btn btn-primary btn-exec-anim">执行</button>
+            </form>
+
+            <div class="preset-bar">
+              <div class="preset-row" id="preset-row"></div>
+              <button type="button" class="preset-btn preset-add-btn" id="toggle-add-preset-btn" title="添加自定义快捷命令按钮">+ 自定义</button>
+            </div>
+
+            <form id="add-preset-form" class="add-preset-form hidden">
+              <input id="new-preset-label" type="text" maxlength="24" placeholder="按钮名称（如：系统更新）" autocomplete="off" required />
+              <input id="new-preset-cmd" type="text" maxlength="1000" placeholder="Linux 命令（如：apt update && apt upgrade -y）" autocomplete="off" required />
+              <button type="submit" class="btn btn-primary btn-sm">保存</button>
+              <button type="button" id="cancel-add-preset-btn" class="btn btn-secondary btn-sm">取消</button>
+            </form>
+          </div>
+
+          <!-- Logs Panel Controls -->
+          <div id="logs-controls" class="sub-controls hidden">
+            <div class="filter-pills">
+              <button type="button" class="pill-btn active" data-log-src="system">系统日志</button>
+              <button type="button" class="pill-btn" data-log-src="ssh">SSH 日志</button>
+              <button type="button" class="pill-btn" data-log-src="hysteria">Hy2 日志</button>
+            </div>
+            <button type="button" id="fetch-logs-btn" class="btn btn-primary btn-sm">拉取日志</button>
+          </div>
+
+          <div class="terminal-meta" id="terminal-meta"></div>
+          <pre id="terminal-output" class="terminal-box">输入 Linux 命令并点击「执行」</pre>
+        </article>
+
+        <!-- Secondary Rail: Services & Core Control (SSH Emphasized, Hy2 De-emphasized) -->
+        <article class="card panel-card services-rail-card">
+          <div class="panel-header">
+            <div>
+              <h2>代理与核心服务</h2>
+            </div>
+            <button type="button" id="reboot-btn" class="btn btn-danger-outline btn-sm">重启 VPS</button>
+          </div>
+
+          <!-- Emphasized: SSH Service First -->
+          <div class="service-box service-box-ssh">
+            <div class="service-row-top">
+              <div class="service-title-group">
+                <span class="ssh-accent-tag">核心</span>
+                <span class="service-name">SSH 服务</span>
+                <span class="pill pill-ok" id="ssh-status-pill">运行中</span>
+              </div>
+              <span class="service-meta" id="ssh-meta">端口：22 · 自启：--</span>
+            </div>
+            <div class="action-bar">
+              <button type="button" class="btn btn-secondary btn-sm" data-svc="ssh" data-act="status">检查状态</button>
+              <button type="button" class="btn btn-secondary btn-sm" data-svc="ssh" data-act="reload">重载配置</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="ssh-log-btn">SSH 日志</button>
+            </div>
+          </div>
+
+          <!-- UFW 2-Port Switch (443/udp & 80/tcp) -->
+          <div class="service-box" id="ufw-ports-box">
+            <div class="service-row-top">
+              <div class="service-title-group">
+                <span class="service-name">UFW 端口开关</span>
+                <span class="pill pill-info" id="ufw-status-pill">检测中</span>
+              </div>
+            </div>
+            <div class="ufw-port-list" id="ufw-ports-list">
+              <div class="ufw-port-row">
+                <div class="ufw-port-info">
+                  <code>443/udp</code>
+                  <span class="ufw-port-label">Hysteria 2 代理</span>
+                </div>
+                <div class="ufw-port-ctrl">
+                  <span class="pill pill-info">检测中</span>
+                </div>
+              </div>
+              <div class="ufw-port-row">
+                <div class="ufw-port-info">
+                  <code>80/tcp</code>
+                  <span class="ufw-port-label">Let's Encrypt 续期</span>
+                </div>
+                <div class="ufw-port-ctrl">
+                  <span class="pill pill-info">检测中</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- De-emphasized: Hysteria 2 Secondary Box -->
+          <div class="service-box service-box-muted" id="hy2-box">
+            <div class="service-row-top">
+              <div class="service-title-group">
+                <span class="service-name">Hysteria 2</span>
+                <span class="pill pill-warn" id="hy2-status-pill">检测中</span>
+              </div>
+              <span class="service-meta" id="hy2-meta">自启：-- · 端口：--</span>
+            </div>
+            <p class="service-hint hidden" id="hy2-hint">
+              尚未检测到 Hysteria 2，部署后刷新即可解锁控制按钮。
+            </p>
+            <div class="action-bar" id="hy2-actions">
+              <button type="button" class="btn btn-secondary btn-xs" data-svc="hysteria-server" data-act="start">启动</button>
+              <button type="button" class="btn btn-secondary btn-xs" data-svc="hysteria-server" data-act="restart">重启</button>
+              <button type="button" class="btn btn-secondary btn-xs" data-svc="hysteria-server" data-act="stop">停止</button>
+              <button type="button" class="btn btn-secondary btn-xs" id="hy2-log-btn">日志</button>
+            </div>
+          </div>
+
+          <div class="service-box hidden" id="cd-box">
+            <div class="service-row-top">
+              <div class="service-title-group">
+                <span class="service-name">虫洞加速客户端（已检测到安装）</span>
+                <span class="pill pill-info" id="cd-status-pill">未运行</span>
+              </div>
+              <span class="service-meta" id="cd-meta">/opt/chongdongjiasu</span>
+            </div>
+            <p class="service-hint">
+              提示：VPS 本身位于海外，不建议在 VPS 上启动第三方加速器；如需清理可在左侧快捷命令执行 <code>chongdongjiasu uninstall</code>。
+            </p>
+          </div>
+        </article>
+      </section>
+
+      <!-- Bottom Collapsible Section: Diagnostics + Security & Listening Ports -->
+      <details class="card collapsible-more anim-stagger-3" id="more-panels-details">
+        <summary class="collapsible-summary">
+          <div class="collapsible-title-group">
+            <span class="collapsible-chevron" aria-hidden="true"></span>
+            <span class="collapsible-title">更多诊断与安全信息</span>
+            <span class="collapsible-subtitle">出口 IP 与 Claude 可达性 · 安全与监听端口</span>
+          </div>
+          <span class="collapsible-toggle-hint" aria-hidden="true"></span>
+        </summary>
+
+        <div class="collapsible-body">
+          <section class="two-col-grid" aria-label="扩展诊断与安全信息">
+            <!-- Network & Claude Diagnostics Card -->
+            <article class="card panel-card panel-card-nested">
+              <div class="panel-header">
+                <div>
+                  <h2>出口 IP 与 Claude 可达性</h2>
+                  <p class="panel-desc">从 VPS 端实测当前公网出口与目标站点连通情况</p>
+                </div>
+                <button type="button" id="run-diag-btn" class="btn btn-primary btn-sm">开始检测</button>
+              </div>
+
+              <div class="diag-summary" id="diag-summary">
+                <div class="diag-stat">
+                  <span>出站 IP</span>
+                  <strong id="diag-ip">点击“开始检测”获取</strong>
+                </div>
+                <div class="diag-stat">
+                  <span>归属地 / ISP</span>
+                  <strong id="diag-geo">--</strong>
+                </div>
+                <div class="diag-stat">
+                  <span>出口对应时区</span>
+                  <strong id="diag-tz">--</strong>
+                </div>
+              </div>
+
+              <div class="table-wrap">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>检测目标</th>
+                      <th>状态码</th>
+                      <th>耗时</th>
+                      <th>评估</th>
+                    </tr>
+                  </thead>
+                  <tbody id="diag-table-body">
+                    <tr>
+                      <td colspan="4" class="empty-cell">尚未运行连通性检测</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </article>
+
+            <!-- Security & Listening Ports -->
+            <article class="card panel-card panel-card-nested">
+              <div class="panel-header">
+                <div>
+                  <h2>安全与监听端口</h2>
+                  <p class="panel-desc">防火墙概览、SSH 安全摘要与当前开放端口</p>
+                </div>
+              </div>
+
+              <div class="security-chips">
+                <div class="chip">
+                  <span>防火墙</span>
+                  <strong id="sec-fw">--</strong>
+                </div>
+                <div class="chip">
+                  <span>密码登录</span>
+                  <strong id="sec-pass">--</strong>
+                </div>
+                <div class="chip">
+                  <span>24h 失败登录</span>
+                  <strong id="sec-failed">--</strong>
+                </div>
+                <div class="chip chip-wide">
+                  <span>主机指纹</span>
+                  <strong id="sec-fp" class="mono-ellipsis" title="点击复制">--</strong>
+                </div>
+              </div>
+
+              <div class="table-wrap table-scroll">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>协议</th>
+                      <th>端口</th>
+                      <th>监听地址</th>
+                      <th>进程</th>
+                    </tr>
+                  </thead>
+                  <tbody id="ports-table-body">
+                    <tr>
+                      <td colspan="4" class="empty-cell">加载中...</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </article>
+          </section>
+        </div>
+      </details>
+    </main>
+  </div>
+
+  <!-- Upload File Dual-Pane Modal -->
+  <div id="upload-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="upload-modal-title">
+    <div class="modal-card modal-upload">
+      <div class="upload-modal-head">
+        <div>
+          <h3 id="upload-modal-title">上传文件到 VPS</h3>
+          <p class="upload-modal-sub">左侧选择本机电脑文件，右侧选择 VPS 保存目录（通过 SFTP 直接传输）</p>
+        </div>
+        <button type="button" id="upload-close-btn" class="btn btn-secondary btn-sm">关闭</button>
+      </div>
+
+      <div class="upload-panes">
+        <!-- Left Pane: Local Computer -->
+        <section class="fs-pane">
+          <div class="fs-pane-head">
+            <span class="fs-pane-title">本地电脑路径</span>
+            <div class="fs-quick-row" id="local-quick-paths"></div>
+          </div>
+          <form id="local-path-form" class="fs-path-row">
+            <input id="local-path-input" type="text" placeholder="输入本地目录路径，例如 C:\Users\admin\Desktop" autocomplete="off" />
+            <button type="submit" class="btn btn-secondary btn-sm">跳转</button>
+            <button type="button" id="local-up-btn" class="btn btn-secondary btn-sm">上级</button>
+          </form>
+          <div class="fs-list" id="local-fs-list">
+            <div class="fs-empty">加载本地目录中...</div>
+          </div>
+          <div class="fs-footer-info">
+            <span>已选文件：</span>
+            <strong id="local-selected-text" class="mono-ellipsis">尚未选择文件（单击文件夹进入，单击文件选中）</strong>
+          </div>
+        </section>
+
+        <!-- Right Pane: Remote VPS -->
+        <section class="fs-pane">
+          <div class="fs-pane-head">
+            <span class="fs-pane-title">VPS 服务器路径</span>
+            <div class="fs-quick-row" id="remote-quick-paths">
+              <button type="button" class="fs-chip-btn" data-remote-dir="/root">/root</button>
+              <button type="button" class="fs-chip-btn" data-remote-dir="/etc/hysteria">/etc/hysteria</button>
+              <button type="button" class="fs-chip-btn" data-remote-dir="/tmp">/tmp</button>
+              <button type="button" class="fs-chip-btn" data-remote-dir="/var/log">/var/log</button>
+            </div>
+          </div>
+          <form id="remote-path-form" class="fs-path-row">
+            <input id="remote-path-input" type="text" value="/root" placeholder="输入 VPS 目录路径，例如 /root" autocomplete="off" />
+            <button type="submit" class="btn btn-secondary btn-sm">跳转</button>
+            <button type="button" id="remote-up-btn" class="btn btn-secondary btn-sm">上级</button>
+          </form>
+          <div class="fs-list" id="remote-fs-list">
+            <div class="fs-empty">加载 VPS 目录中...</div>
+          </div>
+          <div class="fs-footer-info fs-filename-row">
+            <label for="remote-filename-input">保存文件名：</label>
+            <input id="remote-filename-input" type="text" placeholder="选择本地文件后自动填充" autocomplete="off" />
+          </div>
+        </section>
+      </div>
+
+      <div class="upload-summary-bar">
+        <span class="upload-route-text" id="upload-route-preview">请先在左侧选择一个本地文件，在右侧进入目标目录</span>
+      </div>
+
+      <div id="upload-status-box" class="upload-status hidden" role="status"></div>
+
+      <div class="modal-actions">
+        <button type="button" id="upload-cancel-btn" class="btn btn-secondary">取消</button>
+        <button type="button" id="upload-submit-btn" class="btn btn-primary" disabled>开始上传</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Confirmation Modal -->
+  <div id="confirm-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal-card">
+      <h3 id="modal-title">确认操作</h3>
+      <p id="modal-message"></p>
+      <div class="modal-actions">
+        <button type="button" id="modal-cancel-btn" class="btn btn-secondary">取消</button>
+        <button type="button" id="modal-confirm-btn" class="btn btn-danger">确认执行</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toast-root" class="toast-root" aria-live="polite"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
