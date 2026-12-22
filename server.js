@@ -15,6 +15,12 @@ import {
   fetchLogs,
   runCommand,
 } from './collectors.js';
+import {
+  isAdminHostAvailable,
+  generateSubscriptionFile,
+  renameMemberAlias,
+  syncAndCollectUsage,
+} from './subscription.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -437,8 +443,10 @@ async function handleApi(req, res, parsedUrl) {
     const session = getSession(req);
     const activeSsh = getActiveSsh(session, req);
     const authenticatedNodes = session ? Array.from(session.nodes.keys()) : [];
+    const isAdminHost = await isAdminHostAvailable();
     sendJson(res, 200, {
       ok: true,
+      isAdminHost,
       nodes: CONFIG.nodes,
       nodeLatencyRefreshMs: CONFIG.nodeLatencyRefreshMs,
       authenticated: Boolean(activeSsh),
@@ -448,6 +456,57 @@ async function handleApi(req, res, parsedUrl) {
         ? { host: activeSsh.host, port: activeSsh.port, username: activeSsh.username }
         : CONFIG.defaultVps,
     });
+    return;
+  }
+
+  // Admin-host-only: Generate per-user dynamic Clash subscription YAML (real-time password check)
+  if (req.method === 'POST' && pathname === '/api/subscription/generate') {
+    try {
+      const body = await readJsonBody(req);
+      const data = await generateSubscriptionFile({
+        adminPassword: body.password,
+        remark: body.remark,
+      });
+      sendJson(res, 200, { ok: true, data });
+    } catch (err) {
+      const msg = String(err?.message || err);
+      const code = /仅管理员本机/.test(msg) ? 403 : /密码错误/.test(msg) ? 401 : 400;
+      sendJson(res, code, { ok: false, error: msg });
+    }
+    return;
+  }
+
+  // Usage Analysis: collects active traffic users across authenticated nodes + local cache
+  if (req.method === 'GET' && pathname === '/api/usage') {
+    try {
+      const isAdminHost = await isAdminHostAvailable();
+      if (!isAdminHost) {
+        sendJson(res, 403, { ok: false, error: '仅管理员本机支持查看使用情况分析' });
+        return;
+      }
+      const session = getSession(req);
+      const data = await syncAndCollectUsage(session);
+      sendJson(res, 200, { ok: true, data });
+    } catch (err) {
+      sendJson(res, 500, { ok: false, error: err?.message || '获取使用情况失败' });
+    }
+    return;
+  }
+
+  // Usage Analysis: rename member display remark (local only, does not affect any subscription)
+  if (req.method === 'POST' && pathname === '/api/usage/rename') {
+    try {
+      const isAdminHost = await isAdminHostAvailable();
+      if (!isAdminHost) {
+        sendJson(res, 403, { ok: false, error: '仅管理员本机支持修改成员备注' });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const data = await renameMemberAlias(body.userId, body.displayName);
+      sendJson(res, 200, { ok: true, data });
+    } catch (err) {
+      sendJson(res, 400, { ok: false, error: err?.message || '修改成员名称失败' });
+    }
     return;
   }
 

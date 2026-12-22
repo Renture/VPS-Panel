@@ -1,11 +1,14 @@
 const state = {
-  view: 'nodes', // 'nodes' | 'login' | 'dashboard'
+  view: 'nodes', // 'nodes' | 'usage' | 'login' | 'dashboard'
+  isAdminHost: false,
   nodes: [],
   selectedNodeId: null,
   authenticatedNodes: [],
   nodeLatencyMap: {},
   nodeLatencyTimer: null,
   nodeLatencyRefreshMs: 4000,
+  usageMembers: [],
+  lastGeneratedSub: null,
   authenticated: false,
   vps: { host: '192.255.232.253', port: 22, username: 'root' },
   activeLogSource: 'system',
@@ -235,15 +238,187 @@ function startNodeLatencyPolling() {
   state.nodeLatencyTimer = setInterval(pollNodeLatencies, state.nodeLatencyRefreshMs || 4000);
 }
 
+function formatDateTime(isoStr) {
+  if (!isoStr) return '--';
+  const d = new Date(isoStr);
+  if (Number.isNaN(d.getTime())) return String(isoStr);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+function formatRelativeTime(isoStr) {
+  if (!isoStr) return '';
+  const diffSec = Math.max(0, Math.floor((Date.now() - Date.parse(isoStr)) / 1000));
+  if (diffSec < 60) return `${diffSec} 秒前`;
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)} 分钟前`;
+  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)} 小时前`;
+  return `${Math.floor(diffSec / 86400)} 天前`;
+}
+
 function switchToNodes() {
   state.view = 'nodes';
   closeUploadModal(true);
+  closeSubGenModal();
+  $('usage-view').classList.add('hidden');
   $('login-view').classList.add('hidden');
   $('dashboard-view').classList.add('hidden');
   $('nodes-view').classList.remove('hidden');
   document.title = 'VPS 节点选择 · 控制台';
   renderNodeCards();
   startNodeLatencyPolling();
+}
+
+function renderUsageList(members) {
+  const ul = $('usage-member-list');
+  if (!members || members.length === 0) {
+    ul.innerHTML = '<li class="usage-empty">暂无已产生流量的成员记录（仅当订阅被实际导入并产生流量往来后才会显示）</li>';
+    return;
+  }
+
+  const editSvg = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg>';
+
+  ul.innerHTML = members
+    .map(
+      (m) => `
+      <li class="usage-row" data-uid="${escapeHtml(m.userId)}">
+        <div class="usage-member-cell">
+          <span class="usage-member-name">${escapeHtml(m.displayName)}</span>
+          <button type="button" class="usage-edit-btn" data-rename-uid="${escapeHtml(m.userId)}" title="修改展示备注（不影响任何订阅）" aria-label="修改 ${escapeHtml(m.displayName)} 备注">${editSvg}</button>
+        </div>
+        <div class="usage-node-cell">
+          <span class="pill pill-info">${escapeHtml(m.lastNodeName)}</span>
+        </div>
+        <div class="usage-time-cell">
+          <span>${escapeHtml(formatDateTime(m.lastTrafficAt))}</span>
+          <span class="usage-time-rel">${escapeHtml(formatRelativeTime(m.lastTrafficAt))}</span>
+        </div>
+      </li>`
+    )
+    .join('');
+
+  ul.querySelectorAll('.usage-edit-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const uid = btn.dataset.renameUid;
+      const member = state.usageMembers.find((x) => x.userId === uid);
+      if (!member) return;
+      startInlineRename(btn.closest('.usage-member-cell'), member);
+    });
+  });
+}
+
+function startInlineRename(cell, member) {
+  if (!cell) return;
+  cell.innerHTML = `
+    <form class="usage-rename-form">
+      <input type="text" maxlength="40" value="${escapeHtml(member.displayName)}" required />
+      <button type="submit" class="btn btn-primary btn-xs">保存</button>
+      <button type="button" class="btn btn-secondary btn-xs rename-cancel">取消</button>
+    </form>`;
+
+  const form = cell.querySelector('.usage-rename-form');
+  const input = form.querySelector('input');
+  const cancelBtn = form.querySelector('.rename-cancel');
+  input.focus();
+  input.select();
+
+  cancelBtn.addEventListener('click', () => renderUsageList(state.usageMembers));
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') renderUsageList(state.usageMembers);
+  });
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const newName = input.value.trim();
+    if (!newName) return;
+    try {
+      await apiFetch('/api/usage/rename', {
+        method: 'POST',
+        body: JSON.stringify({ userId: member.userId, displayName: newName }),
+      });
+      member.displayName = newName;
+      renderUsageList(state.usageMembers);
+      showToast(`已更新成员展示名称为「${newName}」`);
+    } catch (err) {
+      showToast(err.message || '修改名称失败', 'error');
+    }
+  });
+}
+
+async function loadUsageAnalytics(silent = false) {
+  const syncBtn = $('sync-usage-btn');
+  const noticeEl = $('usage-sync-notice');
+  syncBtn.disabled = true;
+  syncBtn.textContent = '同步中...';
+  try {
+    const res = await apiFetch('/api/usage');
+    const d = res.data || {};
+    state.usageMembers = Array.isArray(d.members) ? d.members : [];
+    renderUsageList(state.usageMembers);
+
+    const unsynced = Array.isArray(d.unsyncedNodes) ? d.unsyncedNodes : [];
+    if (unsynced.length > 0) {
+      const names = unsynced.map((n) => n.name).join('、');
+      noticeEl.innerHTML = `<span>节点「${escapeHtml(names)}」尚未建立本机 SSH 会话，当前展示本地缓存；登录对应节点后可同步实时记录。</span>`;
+      noticeEl.classList.remove('hidden');
+    } else {
+      noticeEl.classList.add('hidden');
+    }
+    if (!silent) showToast('使用情况已同步');
+  } catch (err) {
+    $('usage-member-list').innerHTML = `<li class="usage-empty">${escapeHtml(err.message || '读取失败')}</li>`;
+    showToast(err.message || '同步使用情况失败', 'error');
+  } finally {
+    syncBtn.disabled = false;
+    syncBtn.textContent = '同步最新记录';
+  }
+}
+
+function switchToUsage() {
+  stopNodeLatencyPolling();
+  state.view = 'usage';
+  $('nodes-view').classList.add('hidden');
+  $('login-view').classList.add('hidden');
+  $('dashboard-view').classList.add('hidden');
+  $('usage-view').classList.remove('hidden');
+  document.title = '使用情况分析 · VPS 控制台';
+  loadUsageAnalytics(true);
+}
+
+function updateSubGenButtonState() {
+  const pwd = $('sub-admin-password').value.trim();
+  const remark = $('sub-remark').value.trim();
+  $('sub-gen-submit-btn').disabled = !(pwd && remark);
+}
+
+function openSubGenModal() {
+  state.lastGeneratedSub = null;
+  $('sub-admin-password').value = '';
+  $('sub-remark').value = '';
+  $('sub-gen-status').className = 'upload-status hidden';
+  $('sub-gen-status').textContent = '';
+  $('sub-gen-download-btn').classList.add('hidden');
+  updateSubGenButtonState();
+  $('sub-gen-modal').classList.remove('hidden');
+  setTimeout(() => $('sub-admin-password').focus(), 40);
+}
+
+function closeSubGenModal() {
+  $('sub-admin-password').value = '';
+  $('sub-gen-modal').classList.add('hidden');
+}
+
+function downloadLastSubYaml() {
+  const sub = state.lastGeneratedSub;
+  if (!sub || !sub.yamlContent) return;
+  const blob = new Blob([sub.yamlContent], { type: 'text/yaml;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = sub.fileName || 'subscription.yaml';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
 }
 
 async function handleSelectNode(nodeId) {
@@ -279,6 +454,7 @@ function switchToLogin(errorMsg = '') {
   state.selectedNodeId = node.id;
 
   $('nodes-view').classList.add('hidden');
+  $('usage-view').classList.add('hidden');
   $('dashboard-view').classList.add('hidden');
   $('login-view').classList.remove('hidden');
 
@@ -307,6 +483,7 @@ function switchToDashboard() {
   state.authenticated = true;
   const node = getSelectedNode();
   $('nodes-view').classList.add('hidden');
+  $('usage-view').classList.add('hidden');
   $('login-view').classList.add('hidden');
   $('dashboard-view').classList.remove('hidden');
   $('topbar-node-name').textContent = node.name;
@@ -1013,7 +1190,58 @@ function bindEvents() {
     }
   });
 
-  // Node navigation & Topbar actions
+  // Node navigation, Usage Analytics & Subscription Generator
+  $('open-usage-btn').addEventListener('click', () => switchToUsage());
+  $('back-to-nodes-from-usage').addEventListener('click', () => switchToNodes());
+  $('sync-usage-btn').addEventListener('click', () => loadUsageAnalytics(false));
+  $('open-sub-gen-btn').addEventListener('click', openSubGenModal);
+  $('usage-open-sub-btn').addEventListener('click', openSubGenModal);
+  $('sub-gen-close-btn').addEventListener('click', closeSubGenModal);
+  $('sub-gen-cancel-btn').addEventListener('click', closeSubGenModal);
+  $('sub-gen-download-btn').addEventListener('click', downloadLastSubYaml);
+  $('sub-admin-password').addEventListener('input', updateSubGenButtonState);
+  $('sub-remark').addEventListener('input', updateSubGenButtonState);
+
+  $('sub-gen-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const password = $('sub-admin-password').value;
+    const remark = $('sub-remark').value.trim();
+    if (!password || !remark) return;
+
+    const btn = $('sub-gen-submit-btn');
+    const statusEl = $('sub-gen-status');
+    btn.disabled = true;
+    btn.textContent = '生成中...';
+    statusEl.className = 'upload-status hidden';
+
+    try {
+      const res = await apiFetch('/api/subscription/generate', {
+        method: 'POST',
+        body: JSON.stringify({ password, remark }),
+      });
+      const d = res.data;
+      state.lastGeneratedSub = d;
+      statusEl.textContent = `订阅已生成并保存至：${d.savedPath}（对方导入产生流量后自动显示在使用情况中）`;
+      statusEl.className = 'upload-status ok';
+      $('sub-gen-download-btn').classList.remove('hidden');
+      $('sub-admin-password').value = '';
+      showToast(`已生成订阅：${d.fileName}`);
+    } catch (err) {
+      statusEl.textContent = err.message || '生成订阅失败';
+      statusEl.className = 'upload-status error';
+      showToast(err.message || '生成订阅失败', 'error');
+    } finally {
+      btn.textContent = '生成订阅';
+      updateSubGenButtonState();
+    }
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !$('sub-gen-modal').classList.contains('hidden')) {
+      closeSubGenModal();
+    }
+  });
+
   $('back-to-nodes-btn').addEventListener('click', () => switchToNodes());
   $('switch-node-btn').addEventListener('click', () => switchToNodes());
   $('refresh-btn').addEventListener('click', () => loadOverview(false));
@@ -1222,6 +1450,10 @@ async function bootstrap() {
   bindEvents();
   try {
     const res = await apiFetch('/api/config');
+    state.isAdminHost = Boolean(res.isAdminHost);
+    $('open-usage-btn').classList.toggle('hidden', !state.isAdminHost);
+    $('open-sub-gen-btn').classList.toggle('hidden', !state.isAdminHost);
+    $('usage-open-sub-btn').classList.toggle('hidden', !state.isAdminHost);
     state.nodes = Array.isArray(res.nodes) && res.nodes.length > 0
       ? res.nodes
       : [{ id: 'us-1', name: '美国节点', region: 'US', ...res.vps }];

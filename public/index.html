@@ -29,12 +29,46 @@
             <span class="live-pulse-dot" aria-hidden="true"></span>
             <span id="nodes-checked-at">每 4 秒自动刷新延迟</span>
           </span>
+          <button type="button" id="open-usage-btn" class="btn btn-secondary btn-sm hidden">使用情况分析</button>
+          <button type="button" id="open-sub-gen-btn" class="btn btn-primary btn-sm hidden">生成订阅</button>
         </div>
       </header>
 
       <div class="nodes-grid" id="nodes-grid" role="list">
         <div class="fs-empty">正在加载节点列表...</div>
       </div>
+    </section>
+  </main>
+
+  <!-- Usage Analysis View (Lineless List: Member + Last Used Node + Last Active Traffic Time) -->
+  <main id="usage-view" class="nodes-shell hidden">
+    <section class="nodes-container usage-container" aria-label="使用情况分析">
+      <header class="nodes-header">
+        <div class="nodes-head-left">
+          <div class="usage-nav-row">
+            <button type="button" id="back-to-nodes-from-usage" class="btn btn-secondary btn-xs">← 返回节点列表</button>
+            <span class="login-kicker">USAGE ANALYTICS</span>
+          </div>
+          <h1 class="nodes-title">使用情况分析</h1>
+        </div>
+        <div class="nodes-head-right">
+          <button type="button" id="sync-usage-btn" class="btn btn-secondary btn-sm">同步最新记录</button>
+          <button type="button" id="usage-open-sub-btn" class="btn btn-primary btn-sm hidden">生成订阅</button>
+        </div>
+      </header>
+
+      <div id="usage-sync-notice" class="usage-notice hidden"></div>
+
+      <section class="card usage-list-card">
+        <div class="usage-list-head" aria-hidden="true">
+          <span>成员名称</span>
+          <span>最近使用节点</span>
+          <span class="usage-col-right">上次流量连通时间</span>
+        </div>
+        <ul class="usage-list" id="usage-member-list">
+          <li class="usage-empty">正在读取成员使用记录...</li>
+        </ul>
+      </section>
     </section>
   </main>
 
@@ -531,6 +565,49 @@
         <button type="button" id="upload-cancel-btn" class="btn btn-secondary">取消</button>
         <button type="button" id="upload-submit-btn" class="btn btn-primary" disabled>开始上传</button>
       </div>
+    </div>
+  </div>
+
+  <!-- Subscription Generator Modal (Admin Real-Time Password + Remark) -->
+  <div id="sub-gen-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="sub-gen-title">
+    <div class="modal-card modal-sub-gen">
+      <div class="upload-modal-head">
+        <div>
+          <h3 id="sub-gen-title">生成动态订阅文件</h3>
+          <p class="upload-modal-sub">仅管理员本机可用，生成后自动保存至 E:\VPS资料\&lt;备注&gt;.yaml</p>
+        </div>
+        <button type="button" id="sub-gen-close-btn" class="btn btn-secondary btn-sm">关闭</button>
+      </div>
+
+      <form id="sub-gen-form" class="login-form" autocomplete="off">
+        <div class="field">
+          <label for="sub-admin-password">管理员密码</label>
+          <input
+            id="sub-admin-password"
+            type="password"
+            placeholder="请输入本地管理员密码确认身份"
+            required
+          />
+        </div>
+        <div class="field">
+          <label for="sub-remark">使用者备注</label>
+          <input
+            id="sub-remark"
+            type="text"
+            maxlength="40"
+            placeholder="例如：Admin 或 朋友A（默认作为文件名与展示名）"
+            required
+          />
+        </div>
+
+        <div id="sub-gen-status" class="upload-status hidden" role="status"></div>
+
+        <div class="modal-actions">
+          <button type="button" id="sub-gen-download-btn" class="btn btn-secondary hidden">下载副本</button>
+          <button type="button" id="sub-gen-cancel-btn" class="btn btn-secondary">取消</button>
+          <button type="submit" id="sub-gen-submit-btn" class="btn btn-primary" disabled>生成订阅</button>
+        </div>
+      </form>
     </div>
   </div>
 

@@ -473,6 +473,182 @@ code {
   border-radius: 999px;
 }
 
+/* ==================== Usage Analytics (Lineless List) ==================== */
+.usage-container {
+  max-width: 860px;
+}
+
+.usage-nav-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 4px;
+}
+
+.usage-nav-row .login-kicker {
+  margin-bottom: 0;
+}
+
+.usage-notice {
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--warn-bg);
+  color: var(--warn-text);
+  border: 1px solid rgba(240, 188, 104, 0.34);
+  font-size: 12.5px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.usage-list-card {
+  padding: 6px 20px 10px;
+  background: var(--surface-card-focus);
+}
+
+.usage-list-head {
+  display: grid;
+  grid-template-columns: minmax(160px, 1.4fr) minmax(120px, 0.9fr) minmax(180px, 1.2fr);
+  gap: 12px;
+  padding: 12px 4px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.usage-col-right {
+  text-align: right;
+}
+
+.usage-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.usage-row {
+  display: grid;
+  grid-template-columns: minmax(160px, 1.4fr) minmax(120px, 0.9fr) minmax(180px, 1.2fr);
+  gap: 12px;
+  align-items: center;
+  padding: 14px 4px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.usage-row:last-child {
+  border-bottom: none;
+}
+
+.usage-member-cell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.usage-member-name {
+  font-size: 15px;
+  font-weight: 700;
+  color: #FFFFFF;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.usage-edit-btn {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.usage-edit-btn:hover {
+  color: var(--accent-emerald);
+  background: var(--accent-emerald-bg);
+  border-color: var(--accent-emerald-border);
+}
+
+.usage-rename-form {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+}
+
+.usage-rename-form input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--accent-emerald);
+  border-radius: 4px;
+  background: var(--surface-input);
+  color: #FFFFFF;
+  font-size: 13px;
+  outline: none;
+}
+
+.usage-node-cell {
+  display: flex;
+  align-items: center;
+}
+
+.usage-time-cell {
+  text-align: right;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 1px;
+}
+
+.usage-time-rel {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.usage-empty {
+  padding: 36px 12px;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.modal-sub-gen {
+  max-width: 440px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+@media (max-width: 680px) {
+  .usage-list-head {
+    display: none;
+  }
+  .usage-row {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+  .usage-time-cell {
+    align-items: flex-start;
+    text-align: left;
+  }
+}
+
 /* ==================== Login Gate ==================== */
 .login-shell {
   min-height: 100vh;
