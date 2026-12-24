@@ -434,10 +434,40 @@ code {
   border-color: rgba(244, 143, 138, 0.38);
 }
 
+.node-card-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 .node-card-host {
   font-family: var(--font-mono);
   font-size: 14px;
   color: var(--text-secondary);
+}
+
+.node-protocol-badge {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 2px 9px;
+  border-radius: 999px;
+  letter-spacing: 0.01em;
+  flex-shrink: 0;
+}
+
+.node-protocol-dual {
+  background: var(--accent-emerald-bg);
+  color: var(--ok-text);
+  border: 1px solid var(--accent-emerald-border);
+}
+
+.node-protocol-single {
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--text-secondary);
+  border: 1px solid rgba(255, 255, 255, 0.16);
 }
 
 .node-card-foot {
@@ -705,6 +735,29 @@ code {
   display: flex;
   flex-direction: column;
   gap: 14px;
+}
+
+.login-auth-switch {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: 100%;
+}
+
+.login-auth-switch .seg-btn {
+  text-align: center;
+}
+
+.auth-key-group {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.key-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 .field {

@@ -1,5 +1,8 @@
+const SUDO_PREFIX = 'SUDO=""; if [ "$(id -u)" -ne 0 ] && sudo -n true 2>/dev/null; then SUDO="sudo -n"; fi';
+
 const OVERVIEW_SCRIPT = `
 set +e
+${SUDO_PREFIX}
 echo "===SEC:SYS==="
 echo "HOSTNAME=$(hostname 2>/dev/null)"
 OS_PRETTY=$(awk -F= '/^PRETTY_NAME=/{gsub(/"/,"",$2); print $2; exit}' /etc/os-release 2>/dev/null)
@@ -35,8 +38,11 @@ df -PB1 / 2>/dev/null | tail -n 1
 echo "===SEC:SERVICES==="
 HY2_BIN=$(command -v hysteria 2>/dev/null || true)
 echo "HY2_BIN=$HY2_BIN"
+XRAY_BIN=$(command -v xray 2>/dev/null || ([ -x /usr/local/bin/xray ] && echo "/usr/local/bin/xray") || true)
+echo "XRAY_BIN=$XRAY_BIN"
 if command -v systemctl >/dev/null 2>&1; then
   systemctl show -p LoadState,ActiveState,SubState,UnitFileState,MainPID hysteria-server.service 2>/dev/null | sed 's/^/HY2_/'
+  systemctl show -p LoadState,ActiveState,SubState,UnitFileState,MainPID xray.service 2>/dev/null | sed 's/^/XRAY_/'
   SSH_UNIT="ssh.service"
   if [ "$(systemctl show -p LoadState --value ssh.service 2>/dev/null)" != "loaded" ]; then
     SSH_UNIT="sshd.service"
@@ -52,30 +58,31 @@ if [ -n "$CD_BIN" ]; then
 fi
 
 echo "===SEC:PORTS==="
-ss -H -tulnp 2>/dev/null
+$SUDO ss -H -tulnp 2>/dev/null || ss -H -tulnp 2>/dev/null
 
 echo "===SEC:FIREWALL==="
 if command -v ufw >/dev/null 2>&1; then
   echo "FW_TYPE=ufw"
-  ufw status 2>/dev/null
+  $SUDO ufw status 2>/dev/null
 elif command -v firewall-cmd >/dev/null 2>&1; then
   echo "FW_TYPE=firewalld"
-  firewall-cmd --state 2>/dev/null
-  firewall-cmd --list-ports 2>/dev/null
+  $SUDO firewall-cmd --state 2>/dev/null
+  $SUDO firewall-cmd --list-ports 2>/dev/null
 else
   echo "FW_TYPE=iptables"
-  iptables -S INPUT 2>/dev/null | head -n 25
+  $SUDO iptables -S INPUT 2>/dev/null | head -n 25
 fi
 
 echo "===SEC:SECURITY==="
-SSHD_PASS=$(sshd -T 2>/dev/null | awk '/^passwordauthentication /{print $2; exit}')
+SSHD_DUMP=$($SUDO sshd -T 2>/dev/null)
+SSHD_PASS=$(printf '%s\\n' "$SSHD_DUMP" | awk '/^passwordauthentication /{print $2; exit}')
 [ -z "$SSHD_PASS" ] && SSHD_PASS=$(grep -iE '^\\s*PasswordAuthentication\\s+' /etc/ssh/sshd_config 2>/dev/null | tail -n 1 | awk '{print $2}')
-SSHD_ROOT=$(sshd -T 2>/dev/null | awk '/^permitrootlogin /{print $2; exit}')
-SSHD_PORT=$(sshd -T 2>/dev/null | awk '/^port /{print $2; exit}')
+SSHD_ROOT=$(printf '%s\\n' "$SSHD_DUMP" | awk '/^permitrootlogin /{print $2; exit}')
+SSHD_PORT=$(printf '%s\\n' "$SSHD_DUMP" | awk '/^port /{print $2; exit}')
 echo "PASS_AUTH=\${SSHD_PASS:-unknown}"
 echo "ROOT_LOGIN=\${SSHD_ROOT:-unknown}"
 echo "SSH_PORT=\${SSHD_PORT:-22}"
-FAILED_24H=$(journalctl -u ssh -u sshd --since "24 hours ago" --no-pager 2>/dev/null | grep -ciE 'Failed password|Invalid user|authentication failure')
+FAILED_24H=$($SUDO journalctl -u ssh -u sshd --since "24 hours ago" --no-pager 2>/dev/null | grep -ciE 'Failed password|Invalid user|authentication failure')
 if [ -z "$FAILED_24H" ] || [ "$FAILED_24H" = "0" ]; then
   if [ -r /var/log/auth.log ]; then
     FAILED_24H=$(grep -ciE 'Failed password|Invalid user|authentication failure' /var/log/auth.log 2>/dev/null || echo 0)
@@ -152,12 +159,14 @@ function parseNetwork(startLines = [], endLines = [], extraKv = {}, sampleSec = 
 }
 
 const MANAGED_UFW_PORTS = [
-  { port: '443/udp', label: 'Hysteria 2 代理', desc: 'UDP 代理流量', enableMode: 'allow' },
-  { port: '80/tcp', label: "Let's Encrypt 续期", desc: 'IP 证书自动续期', enableMode: 'allow' },
+  { port: '443/tcp', label: 'Xray Reality 代理', desc: 'TCP Reality 代理流量', enableMode: 'allow', xrayOnly: true },
+  { port: '443/udp', label: 'Hysteria 2 代理', desc: 'UDP 代理流量', enableMode: 'allow', xrayOnly: false },
+  { port: '80/tcp', label: "Let's Encrypt 续期", desc: 'IP 证书自动续期', enableMode: 'allow', xrayOnly: false },
 ];
 
-function parseManagedUfwPorts(fwDetails = []) {
-  return MANAGED_UFW_PORTS.map((spec) => {
+function parseManagedUfwPorts(fwDetails = [], includeXrayPort = false) {
+  const specs = MANAGED_UFW_PORTS.filter((s) => includeXrayPort || !s.xrayOnly);
+  return specs.map((spec) => {
     const escaped = spec.port.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const re = new RegExp(`^${escaped}(?:\\s+\\(v6\\))?\\s+(ALLOW|LIMIT)(?:\\s+IN)?\\b`, 'i');
     let enabled = false;
@@ -313,6 +322,12 @@ export async function collectOverview(sshClient) {
     .filter((p) => /hysteria/i.test(p.process))
     .map((p) => `${p.proto.toUpperCase()}/${p.port}`);
 
+  const xrayLoaded = svcKv.XRAY_LoadState === 'loaded';
+  const xrayInstalled = xrayLoaded || Boolean(svcKv.XRAY_BIN);
+  const xrayPorts = ports
+    .filter((p) => /xray/i.test(p.process))
+    .map((p) => `${p.proto.toUpperCase()}/${p.port}`);
+
   const fwLines = (sections.FIREWALL || []).filter((l) => l.trim().length > 0);
   const fwTypeLine = fwLines.find((l) => l.startsWith('FW_TYPE='));
   const fwType = fwTypeLine ? fwTypeLine.split('=')[1].trim() : 'unknown';
@@ -367,6 +382,16 @@ export async function collectOverview(sshClient) {
         mainPid: Number(svcKv.HY2_MainPID) || 0,
         listeningPorts: hy2Ports,
       },
+      xray: {
+        name: 'xray',
+        installed: xrayInstalled,
+        loadState: svcKv.XRAY_LoadState || 'not-found',
+        activeState: xrayInstalled ? (svcKv.XRAY_ActiveState || 'inactive') : 'not-installed',
+        subState: svcKv.XRAY_SubState || '-',
+        enabledState: svcKv.XRAY_UnitFileState || '-',
+        mainPid: Number(svcKv.XRAY_MainPID) || 0,
+        listeningPorts: xrayPorts,
+      },
       ssh: {
         name: svcKv.SSH_UNIT || 'ssh.service',
         activeState: svcKv.SSH_ActiveState || 'active',
@@ -385,7 +410,7 @@ export async function collectOverview(sshClient) {
       type: fwType,
       status: fwActive,
       rawLines: fwDetails.slice(0, 20),
-      managedPorts: parseManagedUfwPorts(fwDetails),
+      managedPorts: parseManagedUfwPorts(fwDetails, xrayInstalled),
     },
     security: {
       passwordAuth: secKv.PASS_AUTH || 'unknown',
@@ -490,6 +515,7 @@ export async function runNetworkDiagnostics(sshClient) {
 
 const ALLOWED_SERVICE_ACTIONS = {
   'hysteria-server': new Set(['start', 'stop', 'restart', 'enable', 'disable', 'status']),
+  xray: new Set(['start', 'stop', 'restart', 'enable', 'disable', 'status']),
   ssh: new Set(['reload', 'status']),
 };
 
@@ -507,14 +533,16 @@ export async function runServiceAction(sshClient, service, action) {
       `[ "$(systemctl show -p LoadState --value ssh.service 2>/dev/null)" = "loaded" ] && echo ssh.service || echo sshd.service`
     );
     unit = probe.stdout.trim() || 'ssh.service';
+  } else if (service === 'xray') {
+    unit = 'xray.service';
   } else {
     unit = 'hysteria-server.service';
   }
 
   const cmd =
     action === 'status'
-      ? `systemctl status ${unit} --no-pager -l | head -n 30`
-      : `systemctl ${action} ${unit} && systemctl show -p ActiveState,SubState,UnitFileState ${unit}`;
+      ? `${SUDO_PREFIX}; $SUDO systemctl status ${unit} --no-pager -l | head -n 30`
+      : `${SUDO_PREFIX}; $SUDO systemctl ${action} ${unit} && systemctl show -p ActiveState,SubState,UnitFileState ${unit}`;
 
   const res = await sshClient.exec(cmd, { timeoutMs: 15000 });
   return {
@@ -532,14 +560,17 @@ export async function fetchLogs(sshClient, source = 'system', lines = 80) {
   let cmd;
   switch (source) {
     case 'ssh':
-      cmd = `journalctl -u ssh -u sshd -n ${safeLines} --no-pager -o short-iso 2>&1`;
+      cmd = `${SUDO_PREFIX}; $SUDO journalctl -u ssh -u sshd -n ${safeLines} --no-pager -o short-iso 2>&1`;
       break;
     case 'hysteria':
-      cmd = `journalctl -u hysteria-server -n ${safeLines} --no-pager -o short-iso 2>&1`;
+      cmd = `${SUDO_PREFIX}; $SUDO journalctl -u hysteria-server -n ${safeLines} --no-pager -o short-iso 2>&1`;
+      break;
+    case 'xray':
+      cmd = `${SUDO_PREFIX}; $SUDO journalctl -u xray -n ${safeLines} --no-pager -o short-iso 2>&1`;
       break;
     case 'system':
     default:
-      cmd = `journalctl -n ${safeLines} --no-pager -o short-iso 2>&1`;
+      cmd = `${SUDO_PREFIX}; $SUDO journalctl -n ${safeLines} --no-pager -o short-iso 2>&1`;
       break;
   }
 
@@ -559,12 +590,12 @@ export async function toggleUfwPort(sshClient, portSpec, enable) {
   }
 
   const cmd = enable
-    ? `ufw ${spec.enableMode} ${spec.port} && ufw status`
-    : `ufw --force delete allow ${spec.port} >/dev/null 2>&1 || true; ufw --force delete limit ${spec.port} >/dev/null 2>&1 || true; ufw status`;
+    ? `${SUDO_PREFIX}; $SUDO ufw ${spec.enableMode} ${spec.port} && $SUDO ufw status`
+    : `${SUDO_PREFIX}; $SUDO ufw --force delete allow ${spec.port} >/dev/null 2>&1 || true; $SUDO ufw --force delete limit ${spec.port} >/dev/null 2>&1 || true; $SUDO ufw status`;
 
   const res = await sshClient.exec(cmd, { timeoutMs: 15000 });
   const lines = res.stdout.split(/\r?\n/).filter((l) => l.trim().length > 0);
-  const managedPorts = parseManagedUfwPorts(lines);
+  const managedPorts = parseManagedUfwPorts(lines, portSpec === '443/tcp');
   return {
     port: spec.port,
     enabled: Boolean(enable),

@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import http from 'node:http';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -30,7 +31,7 @@ const DEFAULT_PRESETS = [
   { id: 'preset_mem', label: '内存前10进程', command: 'ps aux --sort=-%mem | head -n 11' },
   { id: 'preset_disk', label: '磁盘列表', command: 'df -h' },
   { id: 'preset_route', label: '网络路由', command: 'ip route' },
-  { id: 'preset_fw', label: '防火墙详情', command: 'ufw status verbose 2>/dev/null || iptables -L -n | head -n 30' },
+  { id: 'preset_fw', label: '防火墙详情', command: '([ "$(id -u)" -eq 0 ] && ufw status verbose || sudo -n ufw status verbose) 2>/dev/null || ([ "$(id -u)" -eq 0 ] && iptables -L -n || sudo -n iptables -L -n) | head -n 30' },
   {
     id: 'preset_nettest',
     label: '测试网络',
@@ -182,12 +183,13 @@ const sessions = new Map();
 const loginFailures = [];
 let pendingLatencyProbe = null;
 
-function pingHostIcmp(host) {
+function pingHostIcmp(host, timeoutMs = 2000) {
   return new Promise((resolve) => {
     const startedAt = Date.now();
     const isWin = process.platform === 'win32';
-    const args = isWin ? ['-n', '1', '-w', '2000', host] : ['-c', '1', '-W', '2', host];
-    execFile('ping', args, { timeout: 2800, windowsHide: true }, (err, stdout = '') => {
+    const sec = Math.max(1, Math.ceil(timeoutMs / 1000));
+    const args = isWin ? ['-n', '1', '-w', String(timeoutMs), host] : ['-c', '1', '-W', String(sec), host];
+    execFile('ping', args, { timeout: timeoutMs + 300, windowsHide: true }, (err, stdout = '') => {
       const out = String(stdout || '');
       // Matches both English (time=238ms / time<1ms) and Chinese Windows (时间=238ms / 时间<1ms)
       const m = out.match(/(?:time|时间)\s*[=<]\s*([\d.]+)\s*ms/i);
@@ -204,13 +206,41 @@ function pingHostIcmp(host) {
   });
 }
 
+function probeHostTcp(host, port, timeoutMs = 2000) {
+  return new Promise((resolve) => {
+    const startedAt = Date.now();
+    const sock = net.createConnection({ host, port: Number(port) });
+    let settled = false;
+    const finish = (online) => {
+      if (settled) return;
+      settled = true;
+      sock.destroy();
+      resolve({
+        online,
+        latencyMs: online ? Math.max(1, Date.now() - startedAt) : null,
+      });
+    };
+    sock.setTimeout(timeoutMs, () => finish(false));
+    sock.on('connect', () => finish(true));
+    sock.on('error', () => finish(false));
+  });
+}
+
+async function probeNodeReachability(node) {
+  const probeCfg = node.latencyProbe || { type: 'icmp' };
+  if (probeCfg.type === 'tcp' && probeCfg.port) {
+    return probeHostTcp(node.host, probeCfg.port, 2000);
+  }
+  return pingHostIcmp(node.host, 2000);
+}
+
 async function probeAllNodesLatency() {
   if (pendingLatencyProbe) return pendingLatencyProbe;
   pendingLatencyProbe = (async () => {
     try {
       const results = await Promise.all(
         CONFIG.nodes.map(async (node) => {
-          const probe = await pingHostIcmp(node.host);
+          const probe = await probeNodeReachability(node);
           return {
             id: node.id,
             host: node.host,
@@ -225,6 +255,59 @@ async function probeAllNodesLatency() {
     }
   })();
   return pendingLatencyProbe;
+}
+
+async function getPublicNodesConfig() {
+  return Promise.all(
+    CONFIG.nodes.map(async (node) => {
+      let keyFileAvailable = false;
+      if (node.defaultKeyPath) {
+        try {
+          const st = await fs.stat(node.defaultKeyPath);
+          keyFileAvailable = st.isFile();
+        } catch {
+          keyFileAvailable = false;
+        }
+      }
+      return {
+        id: node.id,
+        name: node.name,
+        region: node.region,
+        regionLabel: node.regionLabel,
+        protocolLabel: node.protocolLabel || '',
+        host: node.host,
+        port: node.port,
+        username: node.username,
+        authType: node.authType || 'password',
+        defaultKeyPath: node.defaultKeyPath || '',
+        keyFileAvailable,
+      };
+    })
+  );
+}
+
+async function readLocalPrivateKeyFile(filePath) {
+  const trimmed = String(filePath || '').trim();
+  if (!trimmed) {
+    throw new Error('请输入本机私钥文件路径（例如 E:\\VPS资料\\VPS-Sydney.pem）');
+  }
+  let stat;
+  try {
+    stat = await fs.stat(trimmed);
+  } catch {
+    throw new Error(`未找到私钥文件：${trimmed}`);
+  }
+  if (!stat.isFile()) {
+    throw new Error('所填路径不是有效的私钥文件');
+  }
+  if (stat.size <= 0 || stat.size > 64 * 1024) {
+    throw new Error('私钥文件大小异常（超过 64 KB 或为空）');
+  }
+  const content = await fs.readFile(trimmed, 'utf8');
+  if (!/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/.test(content)) {
+    throw new Error('文件内容不是有效的 PEM / OpenSSH 私钥');
+  }
+  return content;
 }
 
 function parseCookies(cookieHeader = '') {
@@ -443,17 +526,20 @@ async function handleApi(req, res, parsedUrl) {
     const session = getSession(req);
     const activeSsh = getActiveSsh(session, req);
     const authenticatedNodes = session ? Array.from(session.nodes.keys()) : [];
-    const isAdminHost = await isAdminHostAvailable();
+    const [isAdminHost, nodes] = await Promise.all([
+      isAdminHostAvailable(),
+      getPublicNodesConfig(),
+    ]);
     sendJson(res, 200, {
       ok: true,
       isAdminHost,
-      nodes: CONFIG.nodes,
+      nodes,
       nodeLatencyRefreshMs: CONFIG.nodeLatencyRefreshMs,
       authenticated: Boolean(activeSsh),
       activeNodeId: session?.activeNodeId || null,
       authenticatedNodes,
       vps: activeSsh
-        ? { host: activeSsh.host, port: activeSsh.port, username: activeSsh.username }
+        ? { host: activeSsh.host, port: activeSsh.port, username: activeSsh.username, authType: activeSsh.authType }
         : CONFIG.defaultVps,
     });
     return;
@@ -529,7 +615,7 @@ async function handleApi(req, res, parsedUrl) {
         ok: true,
         authenticated: true,
         nodeId,
-        vps: { host: ssh.host, port: ssh.port, username: ssh.username },
+        vps: { host: ssh.host, port: ssh.port, username: ssh.username, authType: ssh.authType },
       });
       return;
     }
@@ -557,14 +643,17 @@ async function handleApi(req, res, parsedUrl) {
     const host = String(body.host || matchedNode?.host || CONFIG.defaultVps.host).trim();
     const port = Number(body.port || matchedNode?.port || CONFIG.defaultVps.port);
     const username = String(body.username || matchedNode?.username || CONFIG.defaultVps.username).trim();
+    const authType = String(body.authType || matchedNode?.authType || 'password').trim() === 'key' ? 'key' : 'password';
     const password = String(body.password || '');
+    const privateKeyPath = String(body.privateKeyPath || (authType === 'key' ? matchedNode?.defaultKeyPath || '' : '')).trim();
+    const passphrase = String(body.passphrase || '');
     const nodeId =
       reqNodeId ||
       CONFIG.nodes.find((n) => n.host === host && n.port === port)?.id ||
       `custom:${host}:${port}`;
 
-    if (!host || !username || !password) {
-      sendJson(res, 400, { ok: false, error: '请输入 SSH 密码' });
+    if (!host || !username) {
+      sendJson(res, 400, { ok: false, error: '请填写完整的服务器地址和用户名' });
       return;
     }
     if (!Number.isInteger(port) || port < 1 || port > 65535) {
@@ -572,7 +661,27 @@ async function handleApi(req, res, parsedUrl) {
       return;
     }
 
-    const ssh = new SshSessionClient({ host, port, username, password });
+    let privateKey = '';
+    if (authType === 'key') {
+      try {
+        privateKey = await readLocalPrivateKeyFile(privateKeyPath);
+      } catch (err) {
+        sendJson(res, 400, { ok: false, error: err.message });
+        return;
+      }
+    } else if (!password) {
+      sendJson(res, 400, { ok: false, error: '请输入 SSH 密码' });
+      return;
+    }
+
+    const ssh = new SshSessionClient({
+      host,
+      port,
+      username,
+      password: authType === 'password' ? password : '',
+      privateKey: authType === 'key' ? privateKey : '',
+      passphrase: authType === 'key' ? passphrase : '',
+    });
     try {
       const t0 = Date.now();
       await ssh.connect();
@@ -609,7 +718,7 @@ async function handleApi(req, res, parsedUrl) {
           ok: true,
           nodeId,
           authenticatedNodes: Array.from(session.nodes.keys()),
-          vps: { host, port, username },
+          vps: { host, port, username, authType },
           latencyMs,
           hostFingerprint: ssh.hostFingerprint,
         },
@@ -748,7 +857,7 @@ async function handleApi(req, res, parsedUrl) {
 
     if (req.method === 'GET' && pathname === '/api/remote/fs') {
       try {
-        const reqPath = searchParams.get('path') || '/root';
+        const reqPath = searchParams.get('path') || '.';
         const data = await activeSsh.listRemoteDir(reqPath);
         sendJson(res, 200, { ok: true, data });
       } catch (err) {
@@ -802,7 +911,7 @@ async function handleApi(req, res, parsedUrl) {
         sendJson(res, 400, { ok: false, error: '需要明确确认才能重启服务器' });
         return;
       }
-      await activeSsh.exec(`nohup sh -c 'sleep 2 && reboot' >/dev/null 2>&1 &`, { timeoutMs: 6000 });
+      await activeSsh.exec(`nohup sh -c 'sleep 2 && ([ "$(id -u)" -eq 0 ] && reboot || sudo -n reboot)' >/dev/null 2>&1 &`, { timeoutMs: 6000 });
       const nodeClearedAll = destroyNodeFromSession(session.sid, session.activeNodeId);
       const headers = nodeClearedAll
         ? { 'Set-Cookie': `${CONFIG.sessionCookieName}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0` }

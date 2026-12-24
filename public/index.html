@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>VPS 控制台 · 192.255.232.253</title>
+  <title>VPS 节点选择 · 控制台</title>
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
@@ -27,7 +27,7 @@
         <div class="nodes-head-right">
           <span class="nodes-live-pill" id="nodes-live-pill">
             <span class="live-pulse-dot" aria-hidden="true"></span>
-            <span id="nodes-checked-at">每 4 秒自动刷新延迟</span>
+            <span id="nodes-checked-at">每 3 秒自动刷新延迟</span>
           </span>
           <button type="button" id="open-usage-btn" class="btn btn-secondary btn-sm hidden">使用情况分析</button>
           <button type="button" id="open-sub-gen-btn" class="btn btn-primary btn-sm hidden">生成订阅</button>
@@ -86,7 +86,12 @@
       </div>
 
       <form id="login-form" class="login-form" autocomplete="off">
-        <div class="field">
+        <div class="segmented login-auth-switch" id="auth-mode-switch" role="tablist" aria-label="SSH 登录方式">
+          <button type="button" class="seg-btn active" id="auth-tab-password" data-auth-mode="password" role="tab" aria-selected="true">密码登录</button>
+          <button type="button" class="seg-btn" id="auth-tab-key" data-auth-mode="key" role="tab" aria-selected="false">密钥登录</button>
+        </div>
+
+        <div class="field" id="auth-password-group">
           <label for="ssh-password">SSH 密码</label>
           <div class="password-wrap">
             <input
@@ -100,6 +105,30 @@
             <button type="button" id="toggle-pwd-btn" class="icon-btn" title="显示或隐藏密码" aria-label="显示或隐藏密码">
               显示
             </button>
+          </div>
+        </div>
+
+        <div class="auth-key-group hidden" id="auth-key-group">
+          <div class="field">
+            <div class="key-label-row">
+              <label for="ssh-key-path">SSH 私钥文件路径</label>
+              <span class="pill pill-info hidden" id="key-file-status-pill">检测中</span>
+            </div>
+            <input
+              id="ssh-key-path"
+              name="privateKeyPath"
+              type="text"
+              placeholder="例如：E:\VPS资料\VPS-Sydney.pem"
+            />
+          </div>
+          <div class="field">
+            <label for="ssh-key-passphrase">私钥口令（选填）</label>
+            <input
+              id="ssh-key-passphrase"
+              name="passphrase"
+              type="password"
+              placeholder="若私钥未设口令请留空"
+            />
           </div>
         </div>
 
@@ -288,6 +317,7 @@
             <div class="filter-pills">
               <button type="button" class="pill-btn active" data-log-src="system">系统日志</button>
               <button type="button" class="pill-btn" data-log-src="ssh">SSH 日志</button>
+              <button type="button" class="pill-btn hidden" id="log-src-xray-btn" data-log-src="xray">Reality 日志</button>
               <button type="button" class="pill-btn" data-log-src="hysteria">Hy2 日志</button>
             </div>
             <button type="button" id="fetch-logs-btn" class="btn btn-primary btn-sm">拉取日志</button>
@@ -350,6 +380,26 @@
                   <span class="pill pill-info">检测中</span>
                 </div>
               </div>
+            </div>
+            <p class="service-hint hidden" id="ufw-inactive-hint">
+              当前系统 UFW 未启用（端口放行由云服务商防火墙托管）
+            </p>
+          </div>
+
+          <!-- Secondary Box: Xray Reality (Shown automatically when installed) -->
+          <div class="service-box service-box-muted hidden" id="xray-box">
+            <div class="service-row-top">
+              <div class="service-title-group">
+                <span class="service-name">Xray Reality</span>
+                <span class="pill pill-warn" id="xray-status-pill">检测中</span>
+              </div>
+              <span class="service-meta" id="xray-meta">自启：-- · 端口：--</span>
+            </div>
+            <div class="action-bar" id="xray-actions">
+              <button type="button" class="btn btn-secondary btn-xs" data-svc="xray" data-act="start">启动</button>
+              <button type="button" class="btn btn-secondary btn-xs" data-svc="xray" data-act="restart">重启</button>
+              <button type="button" class="btn btn-secondary btn-xs" data-svc="xray" data-act="stop">停止</button>
+              <button type="button" class="btn btn-secondary btn-xs" id="xray-log-btn">日志</button>
             </div>
           </div>
 
@@ -541,7 +591,7 @@
             </div>
           </div>
           <form id="remote-path-form" class="fs-path-row">
-            <input id="remote-path-input" type="text" value="/root" placeholder="输入 VPS 目录路径，例如 /root" autocomplete="off" />
+            <input id="remote-path-input" type="text" value="" placeholder="输入 VPS 目录路径，例如 /root 或 /home/ubuntu" autocomplete="off" />
             <button type="submit" class="btn btn-secondary btn-sm">跳转</button>
             <button type="button" id="remote-up-btn" class="btn btn-secondary btn-sm">上级</button>
           </form>

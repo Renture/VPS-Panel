@@ -6,14 +6,16 @@ const state = {
   authenticatedNodes: [],
   nodeLatencyMap: {},
   nodeLatencyTimer: null,
-  nodeLatencyRefreshMs: 4000,
+  nodeLatencyRefreshMs: 3000,
+  loginAuthType: 'password',
   usageMembers: [],
   lastGeneratedSub: null,
   authenticated: false,
-  vps: { host: '192.255.232.253', port: 22, username: 'root' },
+  vps: { host: '192.255.232.253', port: 22, username: 'root', authType: 'password' },
   activeLogSource: 'system',
   activeTab: 'cmd',
   hy2Installed: false,
+  xrayInstalled: false,
   busyOverview: false,
   presets: [],
   cmdHistory: [],
@@ -23,7 +25,7 @@ const state = {
     localPath: '',
     localParent: null,
     selectedLocalFile: null,
-    remotePath: '/root',
+    remotePath: '',
     remoteParent: null,
     uploading: false,
   },
@@ -190,7 +192,14 @@ function renderNodeCards() {
       const isAuthed = state.authenticatedNodes.includes(node.id);
       const statusBadge = isAuthed
         ? '<span class="pill pill-ok">已登录</span>'
-        : '<span class="pill pill-info">需验证</span>';
+        : node.authType === 'key'
+          ? '<span class="pill pill-info">密钥登录</span>'
+          : '<span class="pill pill-info">需验证</span>';
+      const protoLabel = String(node.protocolLabel || '').trim();
+      const protoCls = /reality/i.test(protoLabel) ? 'node-protocol-dual' : 'node-protocol-single';
+      const protoBadge = protoLabel
+        ? `<span class="node-protocol-badge ${protoCls}">${escapeHtml(protoLabel)}</span>`
+        : '';
       return `
       <button type="button" class="node-card" data-node-id="${escapeHtml(node.id)}" role="listitem">
         <div class="node-card-top">
@@ -200,7 +209,10 @@ function renderNodeCards() {
           </div>
           <span class="node-latency-pill ${latCls}">${escapeHtml(latText)}</span>
         </div>
-        <div class="node-card-host">${escapeHtml(node.host)} : ${escapeHtml(node.port)}</div>
+        <div class="node-card-meta-row">
+          <span class="node-card-host">${escapeHtml(node.host)} : ${escapeHtml(node.port)}</span>
+          ${protoBadge}
+        </div>
         <div class="node-card-foot">
           ${statusBadge}
           <span class="node-enter-cue">${isAuthed ? '进入面板 →' : '点击登录 →'}</span>
@@ -214,8 +226,13 @@ function renderNodeCards() {
   });
 }
 
+function getLatencyRefreshSec() {
+  return Math.max(1, Math.round((state.nodeLatencyRefreshMs || 3000) / 1000));
+}
+
 async function pollNodeLatencies() {
   if (state.view !== 'nodes') return;
+  const refreshSec = getLatencyRefreshSec();
   try {
     const res = await apiFetch('/api/nodes/latency');
     const d = res.data || {};
@@ -225,7 +242,9 @@ async function pollNodeLatencies() {
     const ts = d.checkedAt
       ? new Date(d.checkedAt).toLocaleTimeString('zh-CN', { hour12: false })
       : '';
-    $('nodes-checked-at').textContent = ts ? `每 4 秒自动刷新 · ${ts}` : '每 4 秒自动刷新延迟';
+    $('nodes-checked-at').textContent = ts
+      ? `每 ${refreshSec} 秒自动刷新 · ${ts}`
+      : `每 ${refreshSec} 秒自动刷新延迟`;
     renderNodeCards();
   } catch {
     // ignore transient poll error
@@ -234,8 +253,10 @@ async function pollNodeLatencies() {
 
 function startNodeLatencyPolling() {
   stopNodeLatencyPolling();
+  const refreshMs = state.nodeLatencyRefreshMs || 3000;
+  $('nodes-checked-at').textContent = `每 ${getLatencyRefreshSec()} 秒自动刷新延迟`;
   pollNodeLatencies();
-  state.nodeLatencyTimer = setInterval(pollNodeLatencies, state.nodeLatencyRefreshMs || 4000);
+  state.nodeLatencyTimer = setInterval(pollNodeLatencies, refreshMs);
 }
 
 function formatDateTime(isoStr) {
@@ -446,6 +467,57 @@ async function handleSelectNode(nodeId) {
   switchToLogin('');
 }
 
+function updateLoginTargetMeta() {
+  const host = $('ssh-host').value.trim() || '192.255.232.253';
+  const user = $('ssh-user').value.trim() || 'root';
+  const port = $('ssh-port').value.trim() || '22';
+  $('login-ip-display').textContent = host;
+  const authNote =
+    state.loginAuthType === 'key'
+      ? '读取本机私钥认证（仅保留在内存）'
+      : '密码仅保存在本机内存';
+  $('login-target-meta').textContent = `${user} · SSH 端口 ${port} · ${authNote}`;
+  $('ssh-password').placeholder = `输入 ${user} 密码后进入控制台`;
+}
+
+function setLoginAuthMode(mode, node = getSelectedNode()) {
+  state.loginAuthType = mode === 'key' ? 'key' : 'password';
+  const isKey = state.loginAuthType === 'key';
+
+  $('auth-tab-password').classList.toggle('active', !isKey);
+  $('auth-tab-key').classList.toggle('active', isKey);
+  $('auth-tab-password').setAttribute('aria-selected', String(!isKey));
+  $('auth-tab-key').setAttribute('aria-selected', String(isKey));
+
+  $('auth-password-group').classList.toggle('hidden', isKey);
+  $('auth-key-group').classList.toggle('hidden', !isKey);
+  $('ssh-password').required = !isKey;
+  $('ssh-key-path').required = isKey;
+
+  const statusPill = $('key-file-status-pill');
+  if (isKey) {
+    if (!$('ssh-key-path').value.trim() && node?.defaultKeyPath) {
+      $('ssh-key-path').value = node.defaultKeyPath;
+    }
+    const matchesDefault = node?.defaultKeyPath && $('ssh-key-path').value.trim() === node.defaultKeyPath;
+    if (matchesDefault && node?.keyFileAvailable) {
+      statusPill.textContent = '已检测到本机密钥';
+      statusPill.className = 'pill pill-ok';
+    } else if ($('ssh-key-path').value.trim()) {
+      statusPill.textContent = '本机路径';
+      statusPill.className = 'pill pill-info';
+    } else {
+      statusPill.textContent = '请填写私钥路径';
+      statusPill.className = 'pill pill-warn';
+    }
+  } else {
+    statusPill.classList.add('hidden');
+  }
+
+  $('login-submit-btn').textContent = isKey ? '使用密钥连接并进入面板' : '验证并进入面板';
+  updateLoginTargetMeta();
+}
+
 function switchToLogin(errorMsg = '') {
   stopNodeLatencyPolling();
   state.view = 'login';
@@ -458,15 +530,18 @@ function switchToLogin(errorMsg = '') {
   $('dashboard-view').classList.add('hidden');
   $('login-view').classList.remove('hidden');
 
-  $('login-node-badge').textContent = `${node.name} · ${node.region || 'VPS'}`;
+  const badgeParts = [node.name, node.protocolLabel || node.region || 'VPS'].filter(Boolean);
+  $('login-node-badge').textContent = badgeParts.join(' · ');
   $('ssh-host').value = node.host;
   $('ssh-user').value = node.username;
   $('ssh-port').value = node.port;
-  $('login-ip-display').textContent = node.host;
-  $('login-target-meta').textContent = `${node.username} · SSH 端口 ${node.port} · 密码仅保存在本机内存`;
+  $('ssh-password').value = '';
+  $('ssh-key-path').value = node.defaultKeyPath || '';
+  $('ssh-key-passphrase').value = '';
+
+  setLoginAuthMode(node.authType === 'key' ? 'key' : 'password', node);
   document.title = `登录 · ${node.name} (${node.host})`;
 
-  $('ssh-password').value = '';
   const errBox = $('login-error');
   if (errorMsg) {
     errBox.textContent = errorMsg;
@@ -474,13 +549,40 @@ function switchToLogin(errorMsg = '') {
   } else {
     errBox.classList.add('hidden');
   }
-  setTimeout(() => $('ssh-password').focus(), 40);
+  setTimeout(() => {
+    if (state.loginAuthType === 'key') {
+      if (node.keyFileAvailable) $('login-submit-btn').focus();
+      else $('ssh-key-path').focus();
+    } else {
+      $('ssh-password').focus();
+    }
+  }, 40);
+}
+
+function renderRemoteQuickPaths() {
+  const container = $('remote-quick-paths');
+  if (!container) return;
+  const isRoot = (state.vps?.username || 'root') === 'root';
+  const homeDir = isRoot ? '/root' : `/home/${state.vps.username}`;
+  const dirs = [homeDir, '/etc/hysteria'];
+  if (state.xrayInstalled) dirs.push('/usr/local/etc/xray');
+  dirs.push('/tmp', '/var/log');
+
+  container.innerHTML = dirs
+    .map((dir) => `<button type="button" class="fs-chip-btn" data-remote-dir="${escapeHtml(dir)}">${escapeHtml(dir)}</button>`)
+    .join('');
+
+  container.querySelectorAll('.fs-chip-btn').forEach((btn) => {
+    btn.addEventListener('click', () => loadRemoteDir(btn.dataset.remoteDir));
+  });
 }
 
 function switchToDashboard() {
   stopNodeLatencyPolling();
   state.view = 'dashboard';
   state.authenticated = true;
+  state.upload.remotePath = '';
+  state.upload.remoteParent = null;
   const node = getSelectedNode();
   $('nodes-view').classList.add('hidden');
   $('usage-view').classList.add('hidden');
@@ -491,6 +593,7 @@ function switchToDashboard() {
   document.title = `VPS 控制台 · ${node.name} (${state.vps.host})`;
   $('topbar-latency').textContent = '延迟 -- ms';
   $('topbar-sysinfo').textContent = '运行 -- · --';
+  renderRemoteQuickPaths();
   loadPresets();
   loadOverview(true);
 }
@@ -498,6 +601,7 @@ function switchToDashboard() {
 function renderManagedUfwPorts(firewall) {
   const pill = $('ufw-status-pill');
   const listEl = $('ufw-ports-list');
+  const inactiveHint = $('ufw-inactive-hint');
 
   if (firewall.type === 'ufw') {
     if (firewall.status === 'active') {
@@ -513,6 +617,9 @@ function renderManagedUfwPorts(firewall) {
   } else {
     pill.textContent = firewall.type ? firewall.type.toUpperCase() : '未知';
     pill.className = 'pill pill-warn';
+  }
+  if (inactiveHint) {
+    inactiveHint.classList.toggle('hidden', !(firewall.type === 'ufw' && firewall.status === 'inactive'));
   }
 
   const ports = Array.isArray(firewall.managedPorts) ? firewall.managedPorts : [];
@@ -626,6 +733,34 @@ function renderOverview(data) {
   $('net-tx-speed').textContent = formatRate(net.txBps || 0);
   $('net-rx-total').textContent = formatBytes(net.totalRxBytes || 0);
   $('net-tx-total').textContent = formatBytes(net.totalTxBytes || 0);
+
+  // Xray Reality Service (shown automatically when installed)
+  const xray = data.services.xray || { installed: false };
+  state.xrayInstalled = Boolean(xray.installed);
+  const xrayBox = $('xray-box');
+  const xrayLogFilterBtn = $('log-src-xray-btn');
+  if (xrayBox) {
+    xrayBox.classList.toggle('hidden', !xray.installed);
+  }
+  if (xrayLogFilterBtn) {
+    xrayLogFilterBtn.classList.toggle('hidden', !xray.installed);
+    if (!xray.installed && state.activeLogSource === 'xray') {
+      state.activeLogSource = 'system';
+    }
+  }
+  if (xray.installed) {
+    const xrayPill = $('xray-status-pill');
+    if (xray.activeState === 'active') {
+      xrayPill.textContent = '运行中';
+      xrayPill.className = 'pill pill-ok';
+      $('xray-meta').textContent = `自启：${xray.enabledState} · 端口：${(xray.listeningPorts || []).join(', ') || '未检测到'}`;
+    } else {
+      xrayPill.textContent = xray.activeState === 'failed' ? '异常停止' : '已停止';
+      xrayPill.className = 'pill pill-danger';
+      $('xray-meta').textContent = `自启：${xray.enabledState} · 状态：${xray.subState}`;
+    }
+  }
+  renderRemoteQuickPaths();
 
   // Hysteria 2 Service
   const hy2 = data.services.hysteria;
@@ -957,7 +1092,8 @@ function setUploadStatus(message = '', type = '') {
 
 function updateUploadPreview() {
   const sel = state.upload.selectedLocalFile;
-  const remoteDir = state.upload.remotePath || '/root';
+  const fallbackRemote = (state.vps?.username || 'root') === 'root' ? '/root' : `/home/${state.vps.username}`;
+  const remoteDir = state.upload.remotePath || fallbackRemote;
   const fileName = $('remote-filename-input').value.trim() || (sel ? sel.name : '');
   const submitBtn = $('upload-submit-btn');
 
@@ -1036,11 +1172,12 @@ async function loadLocalDir(targetPath = '') {
   }
 }
 
-async function loadRemoteDir(targetPath = '/root') {
+async function loadRemoteDir(targetPath = '') {
   const listEl = $('remote-fs-list');
   listEl.innerHTML = '<div class="fs-empty">读取 VPS 目录中...</div>';
   try {
-    const res = await apiFetch(`/api/remote/fs?path=${encodeURIComponent(targetPath || '/root')}`);
+    const query = targetPath ? `?path=${encodeURIComponent(targetPath)}` : '';
+    const res = await apiFetch(`/api/remote/fs${query}`);
     const d = res.data;
     state.upload.remotePath = d.path;
     state.upload.remoteParent = d.parent;
@@ -1081,9 +1218,10 @@ async function loadRemoteDir(targetPath = '/root') {
 function openUploadModal() {
   setUploadStatus('');
   $('upload-modal').classList.remove('hidden');
+  renderRemoteQuickPaths();
   updateUploadPreview();
   loadLocalDir(state.upload.localPath || '');
-  loadRemoteDir(state.upload.remotePath || '/root');
+  loadRemoteDir(state.upload.remotePath || '');
 }
 
 function closeUploadModal(force = false) {
@@ -1093,7 +1231,7 @@ function closeUploadModal(force = false) {
 
 async function performUpload() {
   const sel = state.upload.selectedLocalFile;
-  const remoteDir = $('remote-path-input').value.trim() || state.upload.remotePath || '/root';
+  const remoteDir = $('remote-path-input').value.trim() || state.upload.remotePath || '';
   const remoteFilename = $('remote-filename-input').value.trim() || (sel ? sel.name : '');
 
   if (!sel) {
@@ -1142,16 +1280,16 @@ function bindEvents() {
     $('toggle-pwd-btn').textContent = showing ? '显示' : '隐藏';
   });
 
+  // Auth mode switcher (password / private key)
+  $('auth-tab-password').addEventListener('click', () => setLoginAuthMode('password'));
+  $('auth-tab-key').addEventListener('click', () => setLoginAuthMode('key'));
+  $('ssh-key-path').addEventListener('input', () => {
+    if (state.loginAuthType === 'key') setLoginAuthMode('key');
+  });
+
   // Update login header preview if user edits target fields
-  const syncTargetMeta = () => {
-    const host = $('ssh-host').value.trim() || '192.255.232.253';
-    const user = $('ssh-user').value.trim() || 'root';
-    const port = $('ssh-port').value.trim() || '22';
-    $('login-ip-display').textContent = host;
-    $('login-target-meta').textContent = `${user} · SSH 端口 ${port} · 密码仅保存在本机内存`;
-  };
   ['ssh-host', 'ssh-user', 'ssh-port'].forEach((id) => {
-    $(id).addEventListener('input', syncTargetMeta);
+    $(id).addEventListener('input', updateLoginTargetMeta);
   });
 
   // Login submit
@@ -1160,33 +1298,47 @@ function bindEvents() {
     const errBox = $('login-error');
     errBox.classList.add('hidden');
 
+    const authType = state.loginAuthType;
     const password = $('ssh-password').value;
+    const privateKeyPath = $('ssh-key-path').value.trim();
+    const passphrase = $('ssh-key-passphrase').value;
     const host = $('ssh-host').value.trim();
     const username = $('ssh-user').value.trim();
     const port = Number($('ssh-port').value);
 
     const submitBtn = $('login-submit-btn');
     submitBtn.disabled = true;
-    submitBtn.textContent = '正在验证 SSH 连接...';
+    submitBtn.textContent = authType === 'key' ? '正在验证 SSH 私钥连接...' : '正在验证 SSH 连接...';
 
     try {
       const res = await apiFetch('/api/login', {
         method: 'POST',
-        body: JSON.stringify({ nodeId: state.selectedNodeId, host, port, username, password }),
+        body: JSON.stringify({
+          nodeId: state.selectedNodeId,
+          host,
+          port,
+          username,
+          authType,
+          password: authType === 'password' ? password : '',
+          privateKeyPath: authType === 'key' ? privateKeyPath : '',
+          passphrase: authType === 'key' ? passphrase : '',
+        }),
       });
       state.selectedNodeId = res.nodeId || state.selectedNodeId;
       state.authenticatedNodes = res.authenticatedNodes || [];
       state.vps = res.vps;
       $('ssh-password').value = '';
+      $('ssh-key-passphrase').value = '';
       switchToDashboard();
       showToast(`已连接到 ${res.vps.host}`);
     } catch (err) {
       errBox.textContent = err.message;
       errBox.classList.remove('hidden');
-      $('ssh-password').select();
+      if (authType === 'key') $('ssh-key-path').focus();
+      else $('ssh-password').select();
     } finally {
       submitBtn.disabled = false;
-      submitBtn.textContent = '验证并进入面板';
+      submitBtn.textContent = state.loginAuthType === 'key' ? '使用密钥连接并进入面板' : '验证并进入面板';
     }
   });
 
@@ -1279,15 +1431,12 @@ function bindEvents() {
 
   $('remote-path-form').addEventListener('submit', (e) => {
     e.preventDefault();
-    loadRemoteDir($('remote-path-input').value.trim() || '/root');
+    loadRemoteDir($('remote-path-input').value.trim() || '');
   });
   $('remote-up-btn').addEventListener('click', () => {
     if (state.upload.remoteParent) {
       loadRemoteDir(state.upload.remoteParent);
     }
-  });
-  document.querySelectorAll('#remote-quick-paths .fs-chip-btn').forEach((btn) => {
-    btn.addEventListener('click', () => loadRemoteDir(btn.dataset.remoteDir));
   });
   $('remote-filename-input').addEventListener('input', updateUploadPreview);
 
@@ -1307,6 +1456,11 @@ function bindEvents() {
   $('hy2-log-btn').addEventListener('click', () => {
     switchConsoleTab('logs');
     loadLogs('hysteria');
+  });
+
+  $('xray-log-btn').addEventListener('click', () => {
+    switchConsoleTab('logs');
+    loadLogs('xray');
   });
 
   $('ssh-log-btn').addEventListener('click', () => {
@@ -1457,7 +1611,7 @@ async function bootstrap() {
     state.nodes = Array.isArray(res.nodes) && res.nodes.length > 0
       ? res.nodes
       : [{ id: 'us-1', name: '美国节点', region: 'US', ...res.vps }];
-    state.nodeLatencyRefreshMs = Number(res.nodeLatencyRefreshMs) || 4000;
+    state.nodeLatencyRefreshMs = Number(res.nodeLatencyRefreshMs) || 3000;
     state.authenticatedNodes = Array.isArray(res.authenticatedNodes) ? res.authenticatedNodes : [];
     state.selectedNodeId = res.activeNodeId || state.nodes[0].id;
     state.vps = res.vps;

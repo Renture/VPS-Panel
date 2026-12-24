@@ -8,8 +8,11 @@ export function formatSshError(err) {
   const raw = String(err?.message || err || '未知连接错误');
   const code = err?.code || '';
 
+  if (/Cannot parse privateKey|Unsupported key format|Encrypted private OpenSSH key|bad decrypt/i.test(raw)) {
+    return '无法解析 SSH 私钥文件，请确认文件格式有效（PEM/OpenSSH）且私钥口令正确。';
+  }
   if (/All configured authentication methods failed|Authentication/i.test(raw)) {
-    return 'SSH 密码错误或身份认证失败，请检查密码后重试。';
+    return 'SSH 身份认证失败，请检查密码或私钥文件与用户名是否匹配。';
   }
   if (/Timed out while waiting for handshake|ETIMEDOUT|timeout/i.test(raw) || code === 'ETIMEDOUT') {
     return '连接服务器超时：可能是 UFW 22/tcp 限流（30 秒内尝试过多）、sshd 并发被公网扫描占满或跨境网络波动，请等待约 30 秒后重试。';
@@ -30,11 +33,14 @@ export function formatSshError(err) {
 }
 
 export class SshSessionClient {
-  constructor({ host, port, username, password }) {
+  constructor({ host, port, username, password = '', privateKey = '', passphrase = '' }) {
     this.host = host;
     this.port = Number(port) || 22;
     this.username = username;
+    this.authType = privateKey ? 'key' : 'password';
     this._password = password;
+    this._privateKey = privateKey;
+    this._passphrase = passphrase;
     this.client = null;
     this.connected = false;
     this.connectingPromise = null;
@@ -110,12 +116,10 @@ export class SshSessionClient {
       });
 
       try {
-        client.connect({
+        const connectOpts = {
           host: this.host,
           port: this.port,
           username: this.username,
-          password: this._password,
-          tryKeyboard: true,
           readyTimeout: CONFIG.sshReadyTimeoutMs,
           keepaliveInterval: CONFIG.sshKeepaliveIntervalMs,
           keepaliveCountMax: 3,
@@ -128,7 +132,18 @@ export class SshSessionClient {
             }
             return true;
           },
-        });
+        };
+        if (this._privateKey) {
+          connectOpts.privateKey = this._privateKey;
+          if (this._passphrase) {
+            connectOpts.passphrase = this._passphrase;
+          }
+        }
+        if (this._password) {
+          connectOpts.password = this._password;
+          connectOpts.tryKeyboard = true;
+        }
+        client.connect(connectOpts);
       } catch (err) {
         finishReject(err);
       }
@@ -281,8 +296,8 @@ export class SshSessionClient {
     }
   }
 
-  async listRemoteDir(requestedPath = '/root') {
-    const target = String(requestedPath || '/root').trim() || '/root';
+  async listRemoteDir(requestedPath = '.') {
+    const target = String(requestedPath || '.').trim() || '.';
     return this._withSftp(async (sftp) => {
       const resolvedPath = await new Promise((resolve, reject) => {
         sftp.realpath(target, (err, absPath) => {
@@ -358,6 +373,8 @@ export class SshSessionClient {
     }
     if (clearSecret) {
       this._password = '';
+      this._privateKey = '';
+      this._passphrase = '';
     }
   }
 }
